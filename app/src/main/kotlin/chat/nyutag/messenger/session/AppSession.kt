@@ -181,6 +181,9 @@ class AppSession(context: Context, private val doors: DoorHub) {
     /** Кто сейчас печатает, по комнатам (Matrix ID). */
     private val typingFlow = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val typing: StateFlow<Map<String, List<String>>> get() = typingFlow
+    /** Кто в сети, по пользователю — из `m.presence` синхронизации. */
+    private val presenceFlow = MutableStateFlow<Map<String, Relations.Presence>>(emptyMap())
+    val presence: StateFlow<Map<String, Relations.Presence>> get() = presenceFlow
     private val historyFlow = MutableStateFlow<PasswordUnlockOutcome?>(null)
     val history: StateFlow<PasswordUnlockOutcome?> get() = historyFlow
     private val historyNeedsSignInFlow = MutableStateFlow(false)
@@ -355,6 +358,7 @@ class AppSession(context: Context, private val doors: DoorHub) {
         indexedCount = -1
         catalog = emptyList()
         typingFlow.value = emptyMap()
+        presenceFlow.value = emptyMap()
         historyFlow.value = null
         historyNeedsSignInFlow.value = false
         matchedAt = 0L
@@ -404,6 +408,7 @@ class AppSession(context: Context, private val doors: DoorHub) {
             engine.updates.collect { update ->
                 absorbCalls(update.response)
                 noteTyping(update.response)
+                notePresence(update.response)
                 refresh()
                 revisionFlow.value += 1
                 scope.launch { indexSearch() }
@@ -566,6 +571,11 @@ class AppSession(context: Context, private val doors: DoorHub) {
             map = if (who.isEmpty()) map - roomID else map + (roomID to who)
         }
         if (map != typingFlow.value) typingFlow.value = map
+    }
+
+    private fun notePresence(response: SyncResponse) {
+        val fresh = Relations.presence(response.presence)
+        if (fresh.isNotEmpty()) presenceFlow.value = presenceFlow.value + fresh
     }
 
     /** Расшифровка с памятью: список перестраивается на каждый /sync. Неудачи не запоминаем — ключ может прийти. */

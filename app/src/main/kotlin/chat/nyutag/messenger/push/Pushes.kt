@@ -51,7 +51,12 @@ class Notices(private val context: Context, private val prefs: Prefs) {
 
     fun show(preview: PushPreview) {
         val words = Words(prefs)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, words(P.searchMessages), NotificationManager.IMPORTANCE_HIGH))
+        // Настройки канала после создания не меняются, поэтому вибрация потребовала нового id; старый канал убираем.
+        manager.deleteNotificationChannel(OLD_CHANNEL)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, words(P.searchMessages), NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(true)
+            enableLights(true)
+        })
         val label = kindLabel(preview.kind, words)
         val title = preview.roomName?.takeIf { it.isNotEmpty() } ?: preview.senderName ?: "Нютаг"
         val text = if (!preview.isDirect && preview.senderName != null) "${preview.senderName}: $label" else label
@@ -77,7 +82,8 @@ class Notices(private val context: Context, private val prefs: Prefs) {
     fun clear(roomID: String) = manager.cancel(roomID, ID)
 
     private companion object {
-        const val CHANNEL = "messages"
+        const val OLD_CHANNEL = "messages"
+        const val CHANNEL = "messages-2"
         const val ID = 1
     }
 }

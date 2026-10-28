@@ -1,5 +1,5 @@
 // Нютаг. Реплики, которые ссылаются на другие: правка своей реплики и реакция. Плюс кто сейчас набирает текст
-// (`m.typing` в эфемерных событиях синхронизации).
+// (`m.typing` в эфемерных событиях синхронизации) и кто в сети (`m.presence`).
 
 package chat.nyutag.core.rooms
 
@@ -24,5 +24,22 @@ object Relations {
     fun typing(ephemeral: List<Event>, me: String): List<String>? {
         val event = ephemeral.lastOrNull { it.type == EventType.TYPING } ?: return null
         return (event.content["user_ids"]?.array ?: emptyList()).mapNotNull { it.string }.filter { it != me }
+    }
+
+    /** Кто в сети: `online` — сейчас, иначе `lastActive` (мс эпохи) — когда был в последний раз (сервер даёт `last_active_ago`). */
+    data class Presence(val online: Boolean, val lastActive: Long?)
+
+    /** Статусы из `presence.events` ответа /sync: по пользователю последнее событие. */
+    fun presence(events: List<Event>, now: Long = System.currentTimeMillis()): Map<String, Presence> {
+        val result = HashMap<String, Presence>()
+        for (event in events) {
+            if (event.type != EventType.PRESENCE) continue
+            val user = event.sender ?: continue
+            val state = event.content["presence"]?.string ?: "offline"
+            val online = state == "online" && (event.content["currently_active"]?.bool ?: true)
+            val lastActive = event.content["last_active_ago"]?.long?.let { now - it }
+            result[user] = Presence(online, lastActive)
+        }
+        return result
     }
 }

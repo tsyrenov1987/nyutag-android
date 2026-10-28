@@ -129,6 +129,17 @@ class ChatFeedTest {
         assertNull(Relations.typing(emptyList(), me))
     }
 
+    @Test fun presence() {
+        val events = listOf(
+            Event(type = EventType.PRESENCE, sender = arjuna, content = JsonValue.of("presence" to "online", "currently_active" to true, "last_active_ago" to 0L)),
+            Event(type = EventType.PRESENCE, sender = me, content = JsonValue.of("presence" to "offline", "last_active_ago" to 60_000L)),
+        )
+        val seen = Relations.presence(events, now = 1_000_000L)
+        assertEquals(Relations.Presence(online = true, lastActive = 1_000_000L), seen[arjuna])
+        assertEquals(Relations.Presence(online = false, lastActive = 940_000L), seen[me])
+        assertTrue(Relations.presence(emptyList()).isEmpty())
+    }
+
     @Test fun repliesAndEncryption() = runBlocking {
         val store = prepared()
         store.append(listOf(

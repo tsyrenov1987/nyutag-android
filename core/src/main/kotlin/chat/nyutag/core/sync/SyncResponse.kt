@@ -98,7 +98,7 @@ object SyncFilter {
             "state" to JsonValue.of("lazy_load_members" to true),
             "ephemeral" to JsonValue.of("types" to listOf("m.receipt", "m.typing")),
         ),
-        "presence" to JsonValue.of("types" to emptyList<String>()),
+        "presence" to JsonValue.of("types" to listOf("m.presence")),
     )
 }
 

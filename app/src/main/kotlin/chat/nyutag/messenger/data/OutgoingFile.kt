@@ -1,5 +1,5 @@
 // Нютаг. Вложение к отправке: снимок пережат до 2560 px в JPEG (заодно уходят геометка и прочие EXIF),
-// ролик переложен в новый MP4 без метаданных и с кадром-миниатюрой, файл — как есть. Формат реплики общий с iOS.
+// ролик пережат до 720p (VideoTranscoder) или переложен в новый MP4 без метаданных, с кадром-миниатюрой, файл — как есть. Формат реплики общий с iOS.
 
 package chat.nyutag.messenger.data
 
@@ -44,6 +44,9 @@ class OutgoingFile(
     companion object {
         /** Сервер принимает до 25 МБ за запрос. */
         const val LIMIT = 24 * 1024 * 1024
+        /** Длиннее этого даже при 1 Мбит/с не влезает в лимит сервера. */
+        const val MAX_SECONDS = 150
+        const val SHORT_SIDE = 720
 
         /** Снимок из галереи: длинная сторона не больше 2560 px, JPEG, поворот по EXIF уже применён. */
         fun photo(context: Context, uri: Uri, name: String, viewOnce: Boolean = false): OutgoingFile? {
@@ -74,16 +77,25 @@ class OutgoingFile(
             return OutgoingFile(data, name, type, width, height)
         }
 
-        /** Ролик: дорожки перекладываются в новый MP4 без пережатия — метаданные (геометка, модель телефона)
-         *  туда не попадают. Кадр-миниатюра до 800 px, длительность и размеры с учётом поворота. */
+        /** Ролик: уже не больше 720p и влезает — дорожки перекладываются в новый MP4 без пережатия, иначе пережимается
+         *  до 720p с битрейтом под лимит (как у iOS). Метаданные (геометка, модель телефона) не попадают в любом случае.
+         *  Кадр-миниатюра до 800 px, длительность и размеры с учётом поворота. Длиннее `MAX_SECONDS` — `TooBig`. */
         fun video(context: Context, uri: Uri, name: String): OutgoingFile? {
             val source = File(context.cacheDir, "video-${UUID.randomUUID()}")
             val out = File(context.cacheDir, "video-${UUID.randomUUID()}.mp4")
             try {
                 context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use { input.copyTo(it) } } ?: return null
-                if (source.length() > LIMIT * 3L) throw TooBig()
-                if (!remux(source, out)) return null
-                if (out.length() > LIMIT) throw TooBig()
+                val probe = VideoTranscoder.probe(source.path) ?: return null
+                val seconds = max(1.0, probe.durationUs / 1_000_000.0)
+                if (seconds > MAX_SECONDS) throw TooBig()
+                val small = minOf(probe.width, probe.height) <= SHORT_SIDE
+                if (!(small && source.length() <= LIMIT && remux(source, out) && out.length() <= LIMIT)) {
+                    out.delete()
+                    // Битрейт — чтобы влезть в лимит с запасом на звук; ниже 1 Мбит/с 720p уже каша.
+                    val bitrate = (LIMIT * 8 * 0.8 / seconds).toInt().coerceIn(1_000_000, 3_000_000)
+                    if (!VideoTranscoder.shrink(source, out, SHORT_SIDE, bitrate)) return null
+                    if (out.length() > LIMIT) throw TooBig()
+                }
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(out.path)

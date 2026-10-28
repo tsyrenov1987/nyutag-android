@@ -333,7 +333,7 @@ internal fun ChatRow(line: ChatLine, typingIDs: List<String>?, words: Words, pin
                         val badge = words(if (line.community == null) P.groupBadge else P.communityBadge)
                         Text(if (line.community == null) "👥" else "🏛", fontSize = 11.sp, modifier = Modifier.semantics { contentDescription = badge })
                     }
-                    if (line.isEncrypted) LockMark(palette.quiet)
+                    if (line.isEncrypted) LockMark(palette.quiet, label = words(P.encryptedChat))
                     if (muted) Text("🔕", fontSize = 11.sp, modifier = Modifier.semantics { contentDescription = words(P.muted) })
                     if (pinned) Text("📌", fontSize = 11.sp, modifier = Modifier.semantics { contentDescription = words(P.pinned) })
                 }

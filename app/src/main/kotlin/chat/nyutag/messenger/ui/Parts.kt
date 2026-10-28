@@ -37,6 +37,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -134,8 +136,8 @@ fun Ticks(delivery: ChatLine.Delivery, color: Color = LocalPalette.current.quiet
 
 /** Замок шифрованного чата. */
 @Composable
-fun LockMark(color: Color, size: Dp = 10.dp) {
-    Canvas(Modifier.size(size)) {
+fun LockMark(color: Color, size: Dp = 10.dp, label: String? = null) {
+    Canvas(if (label == null) Modifier.size(size) else Modifier.size(size).semantics { contentDescription = label }) {
         val w = this.size.width
         val h = this.size.height
         drawArc(color, 180f, 180f, useCenter = false, topLeft = Offset(w * 0.22f, h * 0.04f),

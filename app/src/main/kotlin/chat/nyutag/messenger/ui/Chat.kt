@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -82,6 +83,7 @@ import chat.nyutag.core.rooms.RoomPowers
 import chat.nyutag.core.rooms.TransactionID
 import chat.nyutag.messenger.BuildConfig
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.compose.runtime.produceState
 import chat.nyutag.messenger.session.AppSession
 import java.time.Instant
@@ -90,10 +92,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import chat.nyutag.core.media.Attachment
 import chat.nyutag.core.media.Voice
 import chat.nyutag.core.push.PushPreview
@@ -171,6 +175,7 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
     val revision by session.revision.collectAsState()
     val lines by session.lines.collectAsState()
     val typingAll by session.typing.collectAsState()
+    val presenceAll by session.presence.collectAsState()
     val line = lines.firstOrNull { it.id == roomID }
     // Чат был в списке и пропал — его покинули на другом устройстве: писать туда уже нельзя.
     var listed by remember(roomID) { mutableStateOf(false) }
@@ -220,6 +225,7 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
     var watching by remember(roomID) { mutableStateOf<java.io.File?>(null) }
     var viewingOnce by remember(roomID) { mutableStateOf<Pair<String, Bitmap>?>(null) }
     var notice by remember(roomID) { mutableStateOf<String?>(null) }
+    var preparing by remember(roomID) { mutableStateOf(false) }
     val seenOnce by ViewOnceSeen.seen.collectAsState()
     LaunchedEffect(Unit) { ViewOnceSeen.load(context) }
     DisposableEffect(roomID) { onDispose { recorder.cancel(); VoicePlayer.stop() } }
@@ -353,11 +359,14 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
     /** Подготовка файла не в главном потоке; не вышло — короткое объяснение. */
     fun prepare(make: () -> OutgoingFile?) {
         scope.launch {
+            preparing = true
             val file = try {
                 withContext(Dispatchers.IO) { make() }
             } catch (e: OutgoingFile.TooBig) {
                 notice = words(P.videoTooBig)
                 return@launch
+            } finally {
+                preparing = false
             }
             if (file == null) { failed = true; return@launch }
             if (BuildConfig.DEBUG) android.util.Log.d("ui-check", "вложение готово: ${file.mimetype} ${file.width ?: 0}×${file.height ?: 0}, ${file.data.size / 1024} КБ, миниатюра ${file.thumbnail?.data?.size ?: 0} Б")
@@ -379,6 +388,36 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         prepare { OutgoingFile.file(context, uri) }
+    }
+    // Снимок или ролик с камеры: файл во временной папке, отдаём камере через FileProvider; после подготовки стираем.
+    var shot by rememberSaveable(roomID) { mutableStateOf<java.io.File?>(null) }
+    fun shotTarget(ext: String): Pair<java.io.File, Uri> {
+        val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+        val file = java.io.File(dir, "shot-" + System.currentTimeMillis() + ext)
+        return file to FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    }
+    fun shotTaken(ok: Boolean, make: (Uri, String) -> OutgoingFile?) {
+        val file = shot ?: return
+        shot = null
+        if (!ok) { file.delete(); return }
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        prepare { try { make(uri, (System.currentTimeMillis() / 1000).toString()) } finally { file.delete() } }
+    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        shotTaken(ok) { uri, stamp -> OutgoingFile.photo(context, uri, "photo-$stamp") }
+    }
+    val takeVideo = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo()) { ok ->
+        shotTaken(ok) { uri, stamp -> OutgoingFile.video(context, uri, "video-$stamp") }
+    }
+    // Объявленное в манифесте право на камеру без согласия роняет и системную камеру — спрашиваем до запуска.
+    fun shoot(video: Boolean) {
+        camera.ask { seen ->
+            if (!seen) { Toast.makeText(context, words(P.callCameraDenied), Toast.LENGTH_LONG).show(); return@ask }
+            val (file, uri) = shotTarget(if (video) ".mp4" else ".jpg")
+            shot = file
+            val started = runCatching { if (video) takeVideo.launch(uri) else takePhoto.launch(uri) }.isSuccess
+            if (!started) { shot = null; file.delete(); failed = true }
+        }
     }
     val pickSticker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -499,7 +538,16 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
         return
     }
     Column(Modifier.fillMaxSize().background(palette.milk).safeDrawingPadding().imePadding()) {
-        Header(line, typingLine, onBack, onWallpaper = { choosingWallpaper = true },
+        // Под именем: кто печатает; в личном — в сети ли собеседник; иначе что чат шифрованный (ответ на «что за замочек»).
+        val status = when {
+            typingLine != null -> null
+            partner != null && presenceAll[partner] != null -> presenceAll[partner]!!.let { seen ->
+                if (seen.online) words(P.online) else seen.lastActive?.let { lastSeenLine(it, words) } ?: words(P.encryptedChat)
+            }
+            line?.isEncrypted == true -> words(P.encryptedChat)
+            else -> null
+        }
+        Header(line, typingLine, status, onBack, onWallpaper = { choosingWallpaper = true },
                menu = ChatMenu(
                    onPartner = partner?.let { { showingPartner = it } },
                    onInfo = if (line?.isDirect == false && !isSaved) ({ showingInfo = true }) else null,
@@ -593,12 +641,14 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
                 recorder.finish()?.let(::queue)
             })
         } else Composer(draft, editing = editing != null, ready = draft.text.isNotBlank() && draft.text.trim() != old,
-                 stickersOpen = stickersOpen,
+                 stickersOpen = stickersOpen, preparing = preparing,
                  onAttach = { kind ->
                      stickersOpen = false
                      when (kind) {
                          0 -> pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                          1 -> { pickingOnce = true; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                         3 -> shoot(video = false)
+                         4 -> shoot(video = true)
                          else -> pickFile.launch(arrayOf("*/*"))
                      }
                  },
@@ -712,7 +762,7 @@ private fun ruleName(ttl: Int, words: Words): String = when (ttl) {
 }
 
 @Composable
-private fun Header(line: ChatLine?, typing: String?, onBack: () -> Unit, onWallpaper: () -> Unit, menu: ChatMenu, onCall: (() -> Unit)?,
+private fun Header(line: ChatLine?, typing: String?, status: String?, onBack: () -> Unit, onWallpaper: () -> Unit, menu: ChatMenu, onCall: (() -> Unit)?,
                    onVideoCall: (() -> Unit)?) {
     val words = LocalWords.current
     val palette = LocalPalette.current
@@ -730,6 +780,7 @@ private fun Header(line: ChatLine?, typing: String?, onBack: () -> Unit, onWallp
                 if (line?.isEncrypted == true) LockMark(palette.quiet)
             }
             if (typing != null) Text(typing, color = palette.sky, fontSize = 13.sp, maxLines = 1)
+            else if (status != null) Text(status, color = palette.quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onCall != null) CallButton(palette.sky, onClick = onCall)
         if (onVideoCall != null) VideoCallButton(palette.sky, onClick = onVideoCall)
@@ -967,7 +1018,7 @@ private fun Bubble(session: AppSession, row: Row.Bubble, busy: Boolean, seen: Bo
 }
 
 @Composable
-private fun Composer(text: TextFieldValue, editing: Boolean, ready: Boolean, stickersOpen: Boolean, onAttach: (Int) -> Unit,
+private fun Composer(text: TextFieldValue, editing: Boolean, ready: Boolean, stickersOpen: Boolean, preparing: Boolean, onAttach: (Int) -> Unit,
                      onStickers: () -> Unit, onVoice: () -> Unit, onChange: (TextFieldValue) -> Unit,
                      onLetter: (Char) -> Unit, onSend: () -> Unit) {
     val words = LocalWords.current
@@ -988,10 +1039,17 @@ private fun Composer(text: TextFieldValue, editing: Boolean, ready: Boolean, sti
     }
     Row(Modifier.fillMaxWidth().background(palette.card).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (!editing) {
+        if (preparing) {
+            // Ролик пережимается: вместо скрепки кружок, второе вложение подождёт.
+            Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(22.dp), color = palette.quiet, strokeWidth = 2.dp)
+            }
+        } else if (!editing) {
             Box {
                 RoundKey("📎", words(P.attach)) { attachMenu = true }
                 DropdownMenu(attachMenu, { attachMenu = false }) {
+                    DropdownMenuItem({ Text(words(P.cameraAction)) }, { attachMenu = false; onAttach(3) })
+                    DropdownMenuItem({ Text(words(P.recordVideoAction)) }, { attachMenu = false; onAttach(4) })
                     DropdownMenuItem({ Text(words(P.photoAction)) }, { attachMenu = false; onAttach(0) })
                     DropdownMenuItem({ Text(words(P.viewOnceAction)) }, { attachMenu = false; onAttach(1) })
                     DropdownMenuItem({ Text(words(P.fileAction)) }, { attachMenu = false; onAttach(2) })
@@ -1031,6 +1089,18 @@ private fun RoundKey(mark: String, label: String, onClick: () -> Unit) {
     val palette = LocalPalette.current
     Box(Modifier.size(42.dp).clip(CircleShape).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
         Text(mark, fontSize = 20.sp, color = palette.quiet)
+    }
+}
+
+/** «В сети 5 мин назад»: минуты до часа, часы до суток, дни до недели, дальше — «давно». */
+private fun lastSeenLine(lastActive: Long, words: Words): String {
+    val minutes = ((System.currentTimeMillis() - lastActive) / 60_000L).toInt()
+    return when {
+        minutes < 1 -> words(P.online)
+        minutes < 60 -> words(P.lastOnline, words(P.minutesShort, "$minutes"))
+        minutes < 24 * 60 -> words(P.lastOnline, words(P.hoursShort, "${minutes / 60}"))
+        minutes < 7 * 24 * 60 -> words(P.lastOnline, words(P.daysShort, "${minutes / 60 / 24}"))
+        else -> words(P.lastSeenLongAgo)
     }
 }
 

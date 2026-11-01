@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -161,6 +163,7 @@ private sealed class Action {
     data class React(val key: String) : Action()
     object SaveSticker : Action()
     data class Pin(val on: Boolean) : Action()
+    object Readers : Action()
 }
 
 /** Быстрые реакции в меню, по порядку, как на iOS. */
@@ -197,6 +200,7 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
     var deleting by remember(roomID) { mutableStateOf<FeedItem?>(null) }
     var failed by remember(roomID) { mutableStateOf(false) }
     var forwarding by remember(roomID) { mutableStateOf<FeedItem?>(null) }
+    var readersOf by remember(roomID) { mutableStateOf<FeedItem?>(null) }
     var reporting by remember(roomID) { mutableStateOf<FeedItem?>(null) }
     var reportSent by remember(roomID) { mutableStateOf(false) }
     var choosingWallpaper by remember(roomID) { mutableStateOf(false) }
@@ -357,33 +361,43 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
     }
 
     /** Подготовка файла не в главном потоке; не вышло — короткое объяснение. */
-    fun prepare(make: () -> OutgoingFile?) {
-        scope.launch {
-            preparing = true
-            val file = try {
-                withContext(Dispatchers.IO) { make() }
-            } catch (e: OutgoingFile.TooBig) {
-                notice = words(P.videoTooBig)
-                return@launch
-            } finally {
-                preparing = false
-            }
-            if (file == null) { failed = true; return@launch }
-            if (BuildConfig.DEBUG) android.util.Log.d("ui-check", "вложение готово: ${file.mimetype} ${file.width ?: 0}×${file.height ?: 0}, ${file.data.size / 1024} КБ, миниатюра ${file.thumbnail?.data?.size ?: 0} Б")
-            queue(file)
+    suspend fun prepared(make: () -> OutgoingFile?) {
+        preparing = true
+        val file = try {
+            withContext(Dispatchers.IO) { make() }
+        } catch (e: OutgoingFile.TooBig) {
+            notice = words(P.videoTooBig)
+            return
+        } finally {
+            preparing = false
         }
+        if (file == null) { failed = true; return }
+        if (BuildConfig.DEBUG) android.util.Log.d("ui-check", "вложение готово: ${file.mimetype} ${file.width ?: 0}×${file.height ?: 0}, ${file.data.size / 1024} КБ, миниатюра ${file.thumbnail?.data?.size ?: 0} Б")
+        queue(file)
+    }
+    fun prepare(make: () -> OutgoingFile?) {
+        scope.launch { prepared(make) }
     }
 
+    fun picked(uri: Uri, once: Boolean): () -> OutgoingFile? {
+        val stamp = "photo-" + System.currentTimeMillis() / 1000
+        val type = context.contentResolver.getType(uri).orEmpty()
+        return {
+            if (type.startsWith("video/")) OutgoingFile.video(context, uri, stamp.replace("photo", "video"))
+            else OutgoingFile.photo(context, uri, stamp, viewOnce = once)
+        }
+    }
+    // Исчезающее — один снимок.
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val once = pickingOnce
         pickingOnce = false
         uri ?: return@rememberLauncherForActivityResult
-        val stamp = "photo-" + System.currentTimeMillis() / 1000
-        val type = context.contentResolver.getType(uri).orEmpty()
-        prepare {
-            if (type.startsWith("video/")) OutgoingFile.video(context, uri, stamp.replace("photo", "video"))
-            else OutgoingFile.photo(context, uri, stamp, viewOnce = once)
-        }
+        prepare(picked(uri, once))
+    }
+    // Обычный выбор — до десяти снимков и роликов; готовим по одному, чтобы в ленте шли в том же порядке.
+    val pickMany = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch { for (uri in uris) prepared(picked(uri, once = false)) }
     }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -505,6 +519,7 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
             Action.Edit -> (item.body as? FeedItem.Body.Text)?.let { replyTo = null; editing = item; draft = TextFieldValue(it.text, TextRange(it.text.length)) }
             Action.Delete -> deleting = item
             Action.Forward -> forwarding = item
+            Action.Readers -> readersOf = item
             Action.Report -> reporting = item
             Action.SaveSticker -> {
                 val attachment = item.attachment ?: return
@@ -617,7 +632,7 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
                 when (row) {
                     is Row.Plate -> Plate(row.text)
                     is Row.Bubble -> Bubble(session, row, busy = row.item != null && row.item.id == openingID,
-                                            seen = row.item != null && row.item.id in seenOnce, moderates = moderates,
+                                            seen = row.item != null && row.item.id in seenOnce, moderates = moderates, showsReaders = isGroup,
                                             pinned = if (mayPin && row.item != null) row.item.id in pinnedIDs else null, onRetry = {
                         row.retry?.let { (tx, text) -> send(text, tx, retry = outbox.firstOrNull { it.transactionID == tx }) }
                     }, onOpen = { row.item?.let(::open) }, onAction = { action -> row.item?.let { act(action, it) } })
@@ -645,7 +660,7 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
                  onAttach = { kind ->
                      stickersOpen = false
                      when (kind) {
-                         0 -> pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                         0 -> pickMany.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                          1 -> { pickingOnce = true; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                          3 -> shoot(video = false)
                          4 -> shoot(video = true)
@@ -699,6 +714,7 @@ fun ChatScreen(session: AppSession, roomID: String, onBack: () -> Unit) {
         AlertDialog(onDismissRequest = { notice = null }, title = { Text(text) },
                     confirmButton = { TextButton({ notice = null }) { Text(words(P.done), color = palette.sky) } })
     }
+    readersOf?.let { item -> ReadersDialog(session, roomID, item) { readersOf = null } }
     deleting?.let { item ->
         AlertDialog(onDismissRequest = { deleting = null },
                     title = { Text(words(P.deleteAsk)) },
@@ -946,7 +962,7 @@ private fun Plate(text: String) {
 }
 
 @Composable
-private fun Bubble(session: AppSession, row: Row.Bubble, busy: Boolean, seen: Boolean, moderates: Boolean, pinned: Boolean?, onRetry: () -> Unit, onOpen: () -> Unit,
+private fun Bubble(session: AppSession, row: Row.Bubble, busy: Boolean, seen: Boolean, moderates: Boolean, showsReaders: Boolean, pinned: Boolean?, onRetry: () -> Unit, onOpen: () -> Unit,
                    onAction: (Action) -> Unit) {
     val words = LocalWords.current
     val palette = LocalPalette.current
@@ -1001,7 +1017,7 @@ private fun Bubble(session: AppSession, row: Row.Bubble, busy: Boolean, seen: Bo
                     if (row.mine) Ticks(row.delivery, color = if (sticker) palette.quiet else quiet, readColor = if (sticker) palette.sky else palette.readOnBlue)
                 }
             }
-            row.item?.let { item -> MessageMenu(menu, item, moderates, pinned, { menu = false }) { menu = false; onAction(it) } }
+            row.item?.let { item -> MessageMenu(menu, item, moderates, showsReaders, pinned, { menu = false }) { menu = false; onAction(it) } }
         }
         if (row.reactions.isNotEmpty()) {
             Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1121,9 +1137,32 @@ private fun VoiceBar(elapsed: Int, onCancel: () -> Unit, onSend: () -> Unit) {
     }
 }
 
+/** Кто из группы прочитал свою реплику, а кто ещё нет. */
+@Composable
+private fun ReadersDialog(session: AppSession, roomID: String, item: FeedItem, onDismiss: () -> Unit) {
+    val words = LocalWords.current
+    val palette = LocalPalette.current
+    val readers by produceState<Pair<List<String>, List<String>>?>(null, item.id) { value = session.readers(roomID, item) }
+    AlertDialog(onDismissRequest = onDismiss, containerColor = palette.card,
+                title = { Text(words(P.readersAction), color = palette.ink) },
+                text = {
+                    val got = readers
+                    if (got == null) CircularProgressIndicator(color = palette.sky)
+                    else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((title, names, read) in listOf(Triple(words(P.readersRead), got.first, true), Triple(words(P.readersUnread), got.second, false))) {
+                            if (names.isEmpty()) continue
+                            Text("$title · ${names.size}", color = palette.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                 modifier = Modifier.padding(top = 6.dp))
+                            for (name in names) Text((if (read) "✓ " else "○ ") + name, color = if (read) palette.read else palette.ink, fontSize = 16.sp)
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onDismiss) { Text(words(P.done), color = palette.sky) } })
+}
+
 /** Меню долгого нажатия: ряд быстрых реакций, ниже действия. */
 @Composable
-private fun MessageMenu(expanded: Boolean, item: FeedItem, moderates: Boolean, pinned: Boolean?, onDismiss: () -> Unit, onAction: (Action) -> Unit) {
+private fun MessageMenu(expanded: Boolean, item: FeedItem, moderates: Boolean, showsReaders: Boolean, pinned: Boolean?, onDismiss: () -> Unit, onAction: (Action) -> Unit) {
     val words = LocalWords.current
     val palette = LocalPalette.current
     DropdownMenu(expanded, onDismiss) {
@@ -1144,6 +1183,9 @@ private fun MessageMenu(expanded: Boolean, item: FeedItem, moderates: Boolean, p
             DropdownMenuItem({ Text(words(P.stickerSave)) }, { onAction(Action.SaveSticker) })
         }
         if (item.canForward) DropdownMenuItem({ Text(words(P.forward)) }, { onAction(Action.Forward) })
+        // В группе у своей реплики — кто её прочитал.
+        if (showsReaders && item.isMine && !item.isNotice && item.body != FeedItem.Body.Deleted)
+            DropdownMenuItem({ Text(words(P.readersAction)) }, { onAction(Action.Readers) })
         if (item.canEdit) DropdownMenuItem({ Text(words(P.editAction)) }, { onAction(Action.Edit) })
         if (pinned != null && !item.isNotice && item.body != FeedItem.Body.Deleted)
             DropdownMenuItem({ Text(words(if (pinned) P.unpinAction else P.pinAction)) }, { onAction(Action.Pin(!pinned)) })

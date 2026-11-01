@@ -59,6 +59,17 @@ class ChatDigestTest {
         assertEquals(2, line.unread)
     }
 
+    @Test fun directGrownIntoGroup() = runBlocking {
+        // Личный чат, куда позвали третьего, — группа: в ленте нужны имена отправителей.
+        val store = Store(JdbcSql.inMemory())
+        store.upsert(RoomRecord("!dm", RoomRecord.Membership.JOIN, isDirect = true))
+        store.setState(member(me, "!dm"))
+        store.setState(member(arjuna, "!dm"))
+        assertTrue(ChatDigest.lines(store, me).first().isDirect)
+        store.setState(member("@dima:nyutag.chat", "!dm", membership = "invite"))
+        assertFalse(ChatDigest.lines(store, me).first().isDirect)
+    }
+
     @Test fun avatarFromPartner() = runBlocking {
         val store = Store(JdbcSql.inMemory())
         store.upsert(RoomRecord("!dm", RoomRecord.Membership.JOIN, isDirect = true))

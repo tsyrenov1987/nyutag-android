@@ -601,6 +601,15 @@ class AppSession(context: Context, private val doors: DoorHub) {
         }
     }
 
+    /** Кто прочитал свою реплику в группе: прочитавшие и остальные. */
+    suspend fun readers(roomID: String, item: FeedItem): Pair<List<String>, List<String>> {
+        val account = account ?: return emptyList<String>() to emptyList()
+        val me = me ?: return emptyList<String>() to emptyList()
+        return withContext(Dispatchers.IO) {
+            runCatching { ChatFeed.readers(roomID, item.ts, account.store, me) }.getOrDefault(emptyList<String>() to emptyList())
+        }
+    }
+
     /** Ещё страница истории с сервера; `false` — дошли до начала комнаты или нет связи. */
     suspend fun loadOlder(roomID: String): Boolean {
         val engine = engine ?: return false

@@ -79,6 +79,8 @@ object ChatDigest {
         fun name(userID: String): String = names[userID] ?: localpart(userID)
         fun isActive(member: StateEntry): Boolean =
             member.stateKey != me && (member.content["membership"]?.string ?: "") in activeMemberships
+        // Личный чат, куда позвали ещё людей, — уже группа: в ленте нужны имена, в шапке — не «в сети» одного.
+        val isDirect = record.isDirect && members.count(::isActive) <= 1
 
         var last: PushPreview.Kind? = null
         var lastEvent: Event? = null
@@ -160,7 +162,7 @@ object ChatDigest {
         // Картинка: у комнаты своя, иначе у личного чата — аватар собеседника из его записи участника.
         // Комната с именем — группа, даже если в ней пока двое: ей чужое фото не даём.
         var avatarURL = record.avatarURL
-        if (avatarURL == null && (record.isDirect || record.name == null)) {
+        if (avatarURL == null && (isDirect || record.name == null)) {
             val others = members.filter(::isActive)
             if (others.size == 1) avatarURL = others[0].content["avatar_url"]?.string
         }
@@ -171,7 +173,7 @@ object ChatDigest {
             delivery = if (isRead(lastEvent, record.id, members, me, store)) ChatLine.Delivery.READ else ChatLine.Delivery.SENT
         }
         var community: String? = null
-        if (!record.isSpace && !record.isDirect) {
+        if (!record.isSpace && !isDirect) {
             for (parent in store.stateAll(record.id, "m.space.parent")) {
                 if (parent.content["via"] == null) continue
                 val space = store.room(parent.stateKey) ?: continue
@@ -184,7 +186,7 @@ object ChatDigest {
         }
         return ChatLine(
             id = record.id, title = title, avatarURL = avatarURL, membership = record.membership,
-            isDirect = record.isDirect, isEncrypted = record.isEncrypted, isSpace = record.isSpace,
+            isDirect = isDirect, isEncrypted = record.isEncrypted, isSpace = record.isSpace,
             last = last, lastSenderName = sender?.let { name(it) }, lastIsMine = sender == me, delivery = delivery,
             lastTS = lastEvent?.originServerTS ?: record.latestTS,
             unread = unread, mentions = record.highlightCount, community = community,

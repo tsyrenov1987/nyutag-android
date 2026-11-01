@@ -287,6 +287,20 @@ object ChatFeed {
         }
     }
 
+    /** Кто из участников уже дочитал до реплики со временем [ts], а кто ещё нет — имена по алфавиту. */
+    fun readers(roomID: String, ts: Long, store: Store, me: String): Pair<List<String>, List<String>> {
+        val read = mutableListOf<String>()
+        val unread = mutableListOf<String>()
+        for (member in store.stateAll(roomID, EventType.MEMBER)) {
+            if (member.stateKey == me || member.content["membership"]?.string != "join") continue
+            val name = member.content["displayname"]?.string?.ifEmpty { null } ?: ChatDigest.localpart(member.stateKey)
+            val seen = store.receipt(roomID, member.stateKey)?.let(store::event)?.let { (it.originServerTS ?: 0) >= ts } == true
+            if (seen) read += name else unread += name
+        }
+        val order = String.CASE_INSENSITIVE_ORDER
+        return read.sortedWith(order) to unread.sortedWith(order)
+    }
+
     /** Самая поздняя отметка прочтения собеседников (время прочитанного события). */
     internal fun othersReadTS(roomID: String, members: List<StateEntry>, me: String, store: Store): Long? {
         var latest: Long? = null

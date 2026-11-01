@@ -253,6 +253,22 @@ class ChatFeedTest {
         assertFalse(items["\$3"]!!.isRead)
     }
 
+    @Test fun readersInGroup() = runBlocking {
+        // Кто прочитал в группе: дочитавшие до реплики и остальные, без себя и ушедших.
+        val store = prepared()
+        val dima = "@dima:nyutag.chat"
+        store.setState(member(dima, "Дима"))
+        store.setState(member("@bair:nyutag.chat"))
+        store.setState(member("@gone:nyutag.chat", membership = "leave"))
+        store.append(listOf(text("\$1", me, 100, "раз"), text("\$2", dima, 200, "два")))
+        store.setReceipt(room, arjuna, "\$2", 250)
+        store.setReceipt(room, dima, "\$1", 150)
+        assertEquals(listOf("Арюна", "Дима") to listOf("bair"), ChatFeed.readers(room, 100, store, me))
+        val (read, unread) = ChatFeed.readers(room, 200, store, me)
+        assertEquals(listOf("Арюна"), read)
+        assertEquals(setOf("bair", "Дима"), unread.toSet())
+    }
+
     @Test fun attachments() = runBlocking {
         val store = prepared()
         store.append(listOf(

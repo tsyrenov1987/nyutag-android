@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -104,9 +106,11 @@ fun ChatListScreen(session: AppSession, onOpen: (String) -> Unit, onMe: () -> Un
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(words(P.chats), color = palette.ink, fontSize = 32.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("+", color = palette.sky, fontSize = 30.sp,
-                 modifier = Modifier.clip(CircleShape).clickable(onClick = onNewGroup).padding(horizontal = 12.dp)
-                     .semantics { contentDescription = words(P.groupNew) })
+            // Голый «+» не читался как «создать группу» — подписываем.
+            Text("+ " + words(P.groupNewShort), color = palette.sky, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                 modifier = Modifier.clip(CircleShape).background(palette.sky.copy(alpha = 0.12f)).clickable(onClick = onNewGroup)
+                     .padding(horizontal = 12.dp, vertical = 6.dp).semantics { contentDescription = words(P.groupNew) })
+            Spacer(Modifier.width(4.dp))
             Box(Modifier.clip(CircleShape).clickable(onClick = onMe).padding(6.dp)) {
                 Pillow(session.me.orEmpty(), ChatDigest.localpart(session.me.orEmpty()), 36.dp, myAvatar)
             }

@@ -143,6 +143,9 @@ object P {
     val send = Phrase(bxr = "Эльгээхэ", ru = "Отправить", en = "Send")
     val reply = Phrase(bxr = "Харюусаха", ru = "Ответить", en = "Reply")
     val copy = Phrase(bxr = "Хуулаха", ru = "Копировать", en = "Copy")
+    val readersAction = Phrase(bxr = "Хэн уншаба", ru = "Кто прочитал", en = "Read by")
+    val readersRead = Phrase(bxr = "Уншаһан", ru = "Прочитали", en = "Read")
+    val readersUnread = Phrase(bxr = "Уншаагүй", ru = "Ещё не прочитали", en = "Not read yet")
     val edited = Phrase(bxr = "заһагдаһан", ru = "изм.", en = "edited")
     val deleted = Phrase(bxr = "Бэшэг усадхагдаһан", ru = "Сообщение удалено", en = "Message deleted")
     val waitingKey = Phrase(bxr = "Түлхюур хүлеэгдэнэ", ru = "Ждём ключ от отправителя", en = "Waiting for the key")
@@ -352,6 +355,7 @@ object P {
     val communityFailed = Phrase(bxr = "Бүтэбэгүй. Дахин оролдогты.", ru = "Не получилось. Попробуйте ещё раз.", en = "That didn't work. Try again.")
     // Группы из списка чатов
     val groupNew = Phrase(bxr = "Шэнэ бүлэг", ru = "Новая группа", en = "New group")
+    val groupNewShort = Phrase(bxr = "Бүлэг", ru = "Группа", en = "Group")
     val groupName = Phrase(bxr = "Бүлэгэй нэрэ", ru = "Название группы", en = "Group name")
     val groupWho = Phrase(bxr = "Хэниие уриха", ru = "Кого позвать", en = "Who to invite")
     val groupWhoHint = Phrase(bxr = "Эндэ танай хөөрэлдэдэг хүнүүд. Бусадые «Контактнууд» соо олоорой.", ru = "Здесь те, с кем у вас уже есть переписка. Остальных найдите в «Контактах».", en = "People you already chat with. Find others in Contacts.")

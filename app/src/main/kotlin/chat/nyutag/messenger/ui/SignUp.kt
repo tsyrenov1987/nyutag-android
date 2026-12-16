@@ -164,6 +164,12 @@ class SignUpFlow(private val doors: DoorHub) {
     suspend fun sendCode(typedPhone: String, email: String, invite: String) {
         if (!doors.waitUntilUp()) throw FailureException(Failure.NO_NETWORK)
         val service = service()
+        // 16.12: код необязателен, но с ошибкой ловим его до письма, а не на последнем шаге.
+        val code = invite.trim()
+        if (!needsInvite && code.isNotEmpty()) {
+            val valid = try { service.checkInvite(code).first } catch (e: Exception) { throw FailureException(failure(e, ContactMedium.EMAIL)) }
+            if (!valid) throw FailureException(Failure.BAD_INVITE)
+        }
         val trimmed = typedPhone.trim()
         phone = try {
             if (trimmed.isEmpty()) null else service.checkPhone(trimmed, invite)
@@ -245,7 +251,7 @@ class SignUpFlow(private val doors: DoorHub) {
 }
 
 @Composable
-fun SignUpScreen(session: AppSession, doors: DoorHub, onClose: () -> Unit) {
+fun SignUpScreen(session: AppSession, doors: DoorHub, initialInvite: String = "", onClose: () -> Unit) {
     val words = LocalWords.current
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -254,7 +260,7 @@ fun SignUpScreen(session: AppSession, doors: DoorHub, onClose: () -> Unit) {
     var phone by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var invite by remember { mutableStateOf("") }
+    var invite by remember { mutableStateOf(initialInvite) }
     var editingNick by remember { mutableStateOf(false) }
     var nickText by remember { mutableStateOf(TextFieldValue()) }
     var busy by remember { mutableStateOf(false) }
@@ -352,15 +358,14 @@ fun SignUpScreen(session: AppSession, doors: DoorHub, onClose: () -> Unit) {
             FormDivider()
             FormField(password, { password = it }, words(P.newPassword), secret = true,
                       keyboard = KeyboardOptions(keyboardType = KeyboardType.Password,
-                                                 imeAction = if (flow.needsInvite) ImeAction.Next else ImeAction.Go),
+                                                 imeAction = ImeAction.Next),
                       onGo = ::submit)
-            if (flow.needsInvite || invite.isNotEmpty()) {
-                FormDivider()
-                FormField(invite, { invite = it }, words(P.inviteCode), mono = true,
-                          keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false,
-                                                     keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
-                          onGo = ::submit)
-            }
+            // 16.12: поле видно всегда — жалоба «некуда ввести код» (Нютаг 2 прятал его при открытой регистрации).
+            FormDivider()
+            FormField(invite, { invite = it }, words(if (flow.needsInvite) P.inviteCode else P.inviteCodeOptional), mono = true,
+                      keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false,
+                                                 keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Go),
+                      onGo = ::submit)
         }
         failure?.let { FailureNote(SignUpFlow.message(it, words)) }
         BigButton(if (busy) words(P.sendingCode) else words(P.getCode), busy, canSubmit, ::submit)

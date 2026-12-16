@@ -26,6 +26,17 @@ object P {
     val email = Phrase(bxr = "E-mail", ru = "Почта", en = "Email")
     val newPassword = Phrase(bxr = "Нюуса үгэ, 8 тэмдэгһээ дээшэ", ru = "Пароль, от 8 знаков", en = "Password, 8+ characters")
     val inviteCode = Phrase(bxr = "Урилгын код", ru = "Код приглашения", en = "Invite code")
+    val inviteCodeOptional = Phrase(bxr = "Урилгын код (уриһан һаа)", ru = "Код приглашения (если позвали)",
+                                    en = "Invite code (if someone invited you)")
+    val claimDone = Phrase(bxr = "Урилгын код {1} тоологдобо", ru = "Код приглашения {1} засчитан", en = "Invite code {1} accepted")
+    val claimAlready = Phrase(bxr = "Таниие уриһан хүн бүртгэлтэй", ru = "Пригласивший у вас уже записан",
+                              en = "Your inviter is already recorded")
+    val claimTooLate = Phrase(bxr = "Бүртхүүлһээр 30 гаран үдэр болоо", ru = "С регистрации прошло больше 30 дней, код уже не засчитать",
+                              en = "More than 30 days since sign-up, the code can't be added")
+    val claimOwn = Phrase(bxr = "Энэ таны өөрын код", ru = "Это ваш собственный код", en = "This is your own code")
+    val claimBad = Phrase(bxr = "Энэ кодые тоолохо болохогүй", ru = "Этот код не подходит", en = "This code can't be used")
+    val claimFailed = Phrase(bxr = "Код тоолуулжа шадаагүйбди, удаань оролдогты", ru = "Не получилось засчитать код, попробуйте позже",
+                             en = "Couldn't add the code, try again later")
     val nickLabel = Phrase(bxr = "Нютаг дахи хаяг", ru = "Адрес в Нютаге", en = "Your Nyutag address")
     val nickTaken = Phrase(bxr = "Энэ хаяг эзэлэгдэһэн", ru = "Этот адрес занят", en = "This address is taken")
     val nickRules = Phrase(bxr = "Латин үсэг, тоо болон . _ -", ru = "Латиница, цифры и . _ -", en = "Latin letters, digits and . _ -")

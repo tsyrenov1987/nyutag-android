@@ -17,8 +17,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Старый клиент (форк Element) в Play дошёл до 202609160: новый начинает с 300000000, чтобы встать поверх.
-        versionCode = 300000011
-        versionName = "2.0"
+        versionCode = 300000012
+        versionName = "2.0.2"
         // Firebase без плагина google-services: те же четыре строки ресурсов, по ним FirebaseInitProvider
         // поднимает FCM сам. Файл не в git; без него сборка идёт, но пушей нет.
         firebase(file("google-services.json"))?.forEach { (name, value) -> resValue("string", name, value) }
@@ -62,6 +62,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation("com.android.installreferrer:installreferrer:2.2")
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

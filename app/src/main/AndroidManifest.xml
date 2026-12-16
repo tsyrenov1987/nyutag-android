@@ -40,6 +40,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="nyutag" android:host="community" />
             </intent-filter>
+            <!-- Ссылка-приглашение: кнопка «Открыть в Нютаге» на nyutag.chat/i/ (16.12: раньше не открывала приложение). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nyutag" android:host="invite" />
+            </intent-filter>
         </activity>
         <service
             android:name=".calls.CallService"

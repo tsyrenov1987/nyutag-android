@@ -1469,6 +1469,12 @@ class AppSession(context: Context, private val doors: DoorHub) {
         return runCatching { NyutagService(account.client).hasPhone() }.getOrNull()
     }
 
+    /** 16.12: ссылка-приглашение у вошедшего — засчитать код пригласившему. Ответ — errcode сервера, null при успехе. */
+    suspend fun claimInvite(code: String): Result<String?> {
+        val account = account ?: return Result.failure(IllegalStateException("signed out"))
+        return runCatching { NyutagService(account.client).claimInvite(code) }
+    }
+
     suspend fun setPhone(phone: String): Boolean {
         val account = account ?: return false
         return runCatching { NyutagService(account.client).setPhone(phone) }.isSuccess

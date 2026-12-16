@@ -85,6 +85,10 @@ class NyutagService(private val client: MatrixClient) {
     suspend fun catalogue(): JsonValue = call(Method.GET, "catalogue")
 
     /** Годен ли код приглашения и Matrix ID пригласившего, если сервер его сообщает. */
+    /** Уже вошедший привязывает код пригласившего (до 30 дней после регистрации); ответ — Matrix ID пригласившего. */
+    suspend fun claimInvite(code: String): String? =
+        call(Method.POST, "invites/claim", JsonValue.of("code" to code), authenticated = true)["inviter"]?.string
+
     suspend fun checkInvite(code: String): Pair<Boolean, String?> {
         val json = call(Method.POST, "invites/check", JsonValue.of("code" to code))
         return (json["valid"]?.bool == true) to json["inviter"]?.string

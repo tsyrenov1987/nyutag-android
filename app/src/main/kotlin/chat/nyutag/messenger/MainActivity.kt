@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import chat.nyutag.core.calls.CallPhase
+import chat.nyutag.core.nyutag.InviteCode
 import chat.nyutag.core.rooms.CommunityLink
 import chat.nyutag.messenger.session.AppSession
 import chat.nyutag.messenger.ui.CallScreen
@@ -48,6 +49,7 @@ import chat.nyutag.messenger.ui.NyutagTheme
 import chat.nyutag.messenger.ui.PasswordResetScreen
 import chat.nyutag.messenger.ui.SignInScreen
 import chat.nyutag.messenger.ui.SignUpScreen
+import chat.nyutag.messenger.ui.P
 import chat.nyutag.messenger.ui.Words
 
 class MainActivity : ComponentActivity() {
@@ -57,6 +59,8 @@ class MainActivity : ComponentActivity() {
     private val calendarAsked = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Сообщество по ссылке `nyutag.chat/c/#…` или `nyutag://community/…`. */
     private val linkedCommunity = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** Код из ссылки-приглашения `nyutag://invite/…` или из Install Referrer Google Play. */
+    private val linkedInvite = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** Чат на экране; сессии он нужен, только пока окно видно. */
     private var shownRoom: String? = null
     private var visible = false
@@ -71,6 +75,8 @@ class MainActivity : ComponentActivity() {
         pushedRoom.value = intent?.getStringExtra(OPEN_ROOM)
         calendarAsked.value = intent?.getBooleanExtra(OPEN_CALENDAR, false) == true
         linkedCommunity.value = intent?.dataString?.let(CommunityLink::roomID)
+        linkedInvite.value = intent?.dataString?.let { InviteCode.fromLink(it) }
+        if (linkedInvite.value == null) InstallInvite.read(applicationContext, app.prefs) { code -> linkedInvite.compareAndSet(null, code) }
         setContent {
             NyutagTheme {
                 CompositionLocalProvider(LocalWords provides words, LocalAvatars provides session,
@@ -111,6 +117,30 @@ class MainActivity : ComponentActivity() {
                         community = id
                         linkedCommunity.value = null
                     }
+                    // Ссылка-приглашение: без входа — регистрация с кодом; вошедшему — привязка кода к пригласившему (16.12).
+                    val invited by linkedInvite.collectAsState()
+                    var signUpInvite by rememberSaveable { mutableStateOf("") }
+                    LaunchedEffect(invited, phase) {
+                        val code = invited ?: return@LaunchedEffect
+                        when (phase) {
+                            AppSession.Phase.SIGNED_OUT -> { signUpInvite = code; entry = Entry.SIGN_UP; linkedInvite.value = null }
+                            AppSession.Phase.SIGNED_IN -> {
+                                linkedInvite.value = null
+                                val result = session.claimInvite(code)
+                                val error = (result.exceptionOrNull() as? chat.nyutag.core.net.MatrixError)?.errcode
+                                val text = if (result.isSuccess) words(P.claimDone, code) else words(when (error) {
+                                    "NYUTAG_ALREADY_INVITED" -> P.claimAlready
+                                    "NYUTAG_CLAIM_TOO_LATE" -> P.claimTooLate
+                                    "NYUTAG_OWN_CODE" -> P.claimOwn
+                                    "NYUTAG_UNKNOWN_CODE", "NYUTAG_BAD_CODE", "NYUTAG_CODE_USED", "NYUTAG_CODE_EXPIRED",
+                                    "NYUTAG_INVITER_LATER" -> P.claimBad
+                                    else -> P.claimFailed
+                                })
+                                android.widget.Toast.makeText(applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                            else -> Unit
+                        }
+                    }
                     // Виджет пишет на языке приложения: сменили язык — перерисовать, заодно и новый день при запуске.
                     LaunchedEffect(words.lang, words.buryatLetters) { ZurkhaiWidget.refresh(applicationContext) }
                     LaunchedEffect(openRoom) {
@@ -148,7 +178,7 @@ class MainActivity : ComponentActivity() {
                             }
                         phase == AppSession.Phase.SIGNED_OUT -> when (entry) {
                             Entry.SIGN_IN -> SignInScreen(session, onSignUp = { entry = Entry.SIGN_UP }, onReset = { entry = Entry.RESET })
-                            Entry.SIGN_UP -> SignUpScreen(session, app.doors) { entry = Entry.SIGN_IN }
+                            Entry.SIGN_UP -> SignUpScreen(session, app.doors, signUpInvite) { entry = Entry.SIGN_IN }
                             Entry.RESET -> PasswordResetScreen(session, app.doors) { entry = Entry.SIGN_IN }
                         }
                         openRoom != null -> ChatScreen(session, openRoom!!) { openRoom = null }
@@ -169,6 +199,7 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(OPEN_ROOM)?.let { pushedRoom.value = it }
         if (intent.getBooleanExtra(OPEN_CALENDAR, false)) calendarAsked.value = true
         intent.dataString?.let(CommunityLink::roomID)?.let { linkedCommunity.value = it }
+        intent.dataString?.let { InviteCode.fromLink(it) }?.let { linkedInvite.value = it }
     }
 
     override fun onStart() {
